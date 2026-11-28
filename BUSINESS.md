@@ -91,6 +91,9 @@ platform service owns. The business value it delivers:
 | Multi-turn inside a sandbox | The module passes `conversation_id`; Sentin8:AI owns and persists the transcript - no durable module state |
 | Idempotency | Optional `idempotency_key` replays the recorded response within the dedupe window |
 | Determinism | Same module + input → same result; timeouts abort deterministically (no partial commits) |
+| External agent access (MCP) | An external MCP client (an IDE, a desktop assistant, another vendor's orchestrator) may list active modules as tools and call them, presenting its platform workload certificate. The call is authorized by Shield, scoped to the env by RLS, and audit-journaled exactly like an internal call |
+| Opt-in exposure | MCP access is off unless the environment enables it; an env that has not opted in answers 404 rather than enumerating its modules |
+| Opaque failures | An external caller receives no module path, hash, or stack; it cannot learn whether a module exists but is denied |
 
 ## 4. Business Events (Outbound)
 

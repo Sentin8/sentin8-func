@@ -292,6 +292,86 @@ module makes during `/v1/modules/{id}/execute`, authenticated with Func's
 own workload certificate against Sentin8:AI. Func therefore adds no
 model-facing route and holds no provider connection.
 
+### 4.1 MCP ingress - the platform as an MCP server
+
+Func exposes an MCP endpoint on the existing axum router. Any MCP client
+(Claude Desktop, Cursor, VS Code, an external orchestration framework) can
+list and call this platform's modules as MCP tools. The point is not the
+protocol: it is that an inbound tool call arrives as a **first-class
+authorized platform request** - Shield-gated, env-scoped by RLS, and
+audit-journaled - which a client of any model vendor cannot produce on its
+own.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as MCP client (external)
+    participant P as Sentin8:Proxy (TLS)
+    participant F as func /mcp
+    participant REG as workload registry
+    participant SH as Shield
+    participant RT as wasm runtime
+    participant AJ as func.audit_journal
+
+    C->>P: HTTPS + client cert (mTLS)
+    P->>F: streamable HTTP (cert headers injected)
+    F->>REG: resolve certificate subject -> workload
+    REG-->>F: scopes, vertical, service_type
+    F->>SH: require_policy("sentin8:func:mcp:execute")
+    alt permitted
+        F->>RT: execute(module, args)
+        RT-->>F: result
+        F->>AJ: audit (workload, module, args_hash, outcome)
+        F-->>C: CallToolResult (capped, PII-stripped)
+    else denied
+        SH-->>F: deny
+        F-->>C: JSON-RPC error (no module detail)
+    end
+```
+
+**Decisions and their reasons.**
+
+- **Certificate-first, no separate MCP auth scheme.** The TLS layer already
+  CA-verifies a client certificate and injects the subject header
+  (`verify_cert_or_token`, auth DESIGN §4.3f). A second credential scheme for
+  MCP would be a parallel identity plane, and AGENTS.md forbids a service
+  minting its own auth. An unenrolled workload is a 401, fail-closed.
+- **Only active modules are tools.** A draft module is not exposed: the MCP
+  tool list is a projection of `status = 'active'`, so the lifecycle that
+  governs execution also governs advertisement. There is no second registry.
+- **Tool names are derived, not free-form.** An MCP tool name is the module
+  slug plus the hook, and the mapping is stable so a client's cached list does
+  not churn on unrelated changes.
+- **Results are capped and sanitised** on the way out, using the same cap and
+  deny-list the `ai` gateway applies to tool results. An inbound caller is not
+  more trusted than an inbound model.
+- **Errors are opaque.** A protocol error returns a JSON-RPC code with no
+  module path, hash, or stack; a tool-level error returns the module's own
+  failure message. Distinguishing "does not exist" from "not authorized"
+  leaks module existence across tenants.
+- **Transport.** Streamable HTTP only. `stdio` is meaningless for a hosted
+  service, and the legacy HTTP+SSE transport is a deliberate non-goal of the
+  current MCP specification.
+
+**Scope of exposure.** The endpoint is disabled unless the env enables it:
+a `sys.services` feature flag (`mcp_gate_open`), evaluated per request, so an
+env that has not opted in answers 404 rather than enumerating its modules.
+This mirrors `wasm_gate_open`.
+
+**Why this belongs in Func and not AI.** Func owns module execution and its
+authorization. Routing an inbound tool call through `ai` would make the agent
+plane a proxy for third-party code execution and put a model-facing service on
+the path of a non-model request. The plane rule (principles §4.7a) assigns
+execution to Func; MCP is a protocol binding over that execution, not a new
+capability.
+
+**Endpoint.**
+
+| Endpoint | Method | Gate | Notes |
+|---|---|---|---|
+| `/mcp` | POST | certificate workload + `func:mcp:execute` | Streamable HTTP (single endpoint; JSON-RPC body) |
+| `/.well-known/mcp.json` | GET | none | Capability descriptor; 404 when the env has not enabled MCP |
+
 Event flow (producer; family `func`):
 
 ```mermaid
