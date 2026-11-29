@@ -118,7 +118,7 @@ graph TD
 - **WASM over interpreted DSLs or containers.** Containers give
   arbitrary code execution (needs a full sandbox host); DSLs need a
   parser, sandbox, and versioning surface. WASM gives byte-code-level
-  isolation with platform-standard toolchains (Rust/TS compile to it).
+  isolation with platform-standard toolchains (supported sources compile to it).
 - **Fuel (gas) limiting.** CPU is bounded per instruction; a
   non-terminating module dies deterministically. A wall-clock-only
   cap would allow bursty memory allocation; both bounds together
