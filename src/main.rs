@@ -31,7 +31,7 @@ static OPENAPI_DUMP: fn() -> serde_json::Value = || {
 
 mod policy;
 mod registration;
-mod rfw_aliases;
+mod sdui_aliases;
 #[allow(dead_code)]
 mod runtime;
 #[allow(dead_code)]

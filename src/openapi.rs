@@ -42,7 +42,7 @@ use crate::store;
         handlers::validate,
         handlers::execute,
         handlers::execute_product,
-        crate::rfw_aliases::module_delete,
+        crate::sdui_aliases::module_delete,
         handlers::health,
         crate::admin_ui::get_admin_ui,
         crate::admin_ui::get_admin_data,

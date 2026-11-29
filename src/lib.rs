@@ -7,7 +7,7 @@
 
 #![deny(missing_docs)]
 
-/// Admin UI (RFW) handlers.
+/// Admin UI (SDUI) handlers.
 pub mod admin_ui;
 /// Produce/consume authentication helpers.
 pub mod auth;
@@ -31,7 +31,7 @@ static OPENAPI_DUMP: fn() -> serde_json::Value = || {
 pub mod policy;
 /// Service self-registration declarations.
 pub mod registration;
-pub mod rfw_aliases;
+pub mod sdui_aliases;
 /// The WASM runtime (wasmtime, gas limits, host functions).
 pub mod runtime;
 /// Axum router and server.

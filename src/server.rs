@@ -168,7 +168,7 @@ pub fn routes(
 ) -> axum::Router<crate::handlers::AppState> {
     router
         .route("/v1/health", get(handlers::health))
-        // ── Admin UI (RFW) ─────────────────────────────────────────────────
+        // ── Admin UI (SDUI) ─────────────────────────────────────────────────
         .route("/v1/admin/ui/{*page}", get(crate::admin_ui::get_admin_ui))
         .route("/v1/admin/{resource}", get(crate::admin_ui::get_admin_data))
         .route("/v1/modules", post(handlers::upload).get(handlers::list))
@@ -176,10 +176,10 @@ pub fn routes(
             "/v1/modules/{id}",
             get(handlers::get).delete(handlers::delete),
         )
-        // POST alias for RFW row_action_post (renderer only supports POST)
+        // POST alias for SDUI row_action_post (renderer only supports POST)
         .route(
             "/v1/modules/{id}/delete",
-            post(crate::rfw_aliases::module_delete),
+            post(crate::sdui_aliases::module_delete),
         )
         .route("/v1/modules/{id}/wasm", get(handlers::get_wasm))
         .route("/v1/modules/{id}/validate", post(handlers::validate))

@@ -12,7 +12,7 @@
 //! - **DB-backed (runtime-skip)**: store CRUD + RLS denial cross-env and
 //!   event emission, executed as the real `sentin8_func_service` role when
 //!   PostgreSQL is reachable; skip with one log line when not.
-//! - **Admin UI (in-process)**: RFW page structure and data endpoint gating.
+//! - **Admin UI (in-process)**: SDUI page structure and data endpoint gating.
 
 use sentin8_func_server::runtime::{
     CallbackConfig, ExecuteRequest, ModuleCache, WasmRuntime, KNOWN_HOOKS,
@@ -930,13 +930,13 @@ mod db {
     }
 }
 
-// ── Admin UI (RFW) tests ─────────────────────────────────────────────────
+// ── Admin UI (SDUI) tests ─────────────────────────────────────────────────
 
 mod admin {
     use sentin8_func_server::admin_ui;
 
     #[test]
-    fn rfw_pages_known() {
+    fn sdui_pages_known() {
         // The page registry accepts exactly these routes.
         for page in ["overview", "versions", "versions/new"] {
             // get_admin_ui requires an AppState + token; here we assert the
