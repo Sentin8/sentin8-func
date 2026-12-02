@@ -27,6 +27,13 @@ pub enum FuncError {
 
 /// The Func client. Cheap to clone (wraps an `Arc`).
 ///
+/// ## Environment addressing (func DESIGN §5)
+///
+/// Every by-id route accepts `?target_env_id=<uuid>` so a tenant can operate
+/// the code it registered. The client's `target_env_id` is the env EVERY call
+/// addresses; `None` means "the identity's own env" (the boot-time behaviour,
+/// correct for single-env deployments and for Func calling itself).
+///
 /// Two authentication postures (auth DESIGN §4.3f): the certificate path
 /// (`with_workload_identity` - the TLS handshake presents the workload's
 /// Acme-issued pair; no bearer header exists on the wire) for
@@ -38,6 +45,9 @@ pub struct FuncClient {
     /// `None` on the certificate path - the TLS handshake IS the
     /// authentication; no bearer header is attached.
     auth_token: Option<Arc<String>>,
+    /// Env every request addresses (`func DESIGN §5`). `None` = the
+    /// identity's own env.
+    target_env_id: Option<Arc<String>>,
     http: Sentin8HttpClient,
 }
 
@@ -51,6 +61,7 @@ impl FuncClient {
         Self {
             base_url: base_url.into().trim_end_matches('/').to_string(),
             auth_token: Some(Arc::new(auth_token.into())),
+            target_env_id: None,
             http: Sentin8HttpClient::new(),
         }
     }
@@ -78,12 +89,36 @@ impl FuncClient {
         Ok(Self {
             base_url: base_url.into().trim_end_matches('/').to_string(),
             auth_token: None,
+            target_env_id: None,
             http,
         })
     }
 
+    /// Address a specific env on EVERY subsequent call (`func DESIGN §5`).
+    ///
+    /// Func resolves the module inside `target_env_id`; omitting it uses the
+    /// identity's own env. A caller that reads a product (and its
+    /// `sentin8_func_version_id`) from env X MUST pass X here, or Func answers
+    /// 404 for a module that exists.
+    #[must_use]
+    pub fn with_target_env(mut self, env_id: impl Into<String>) -> Self {
+        self.target_env_id = Some(Arc::new(env_id.into()));
+        self
+    }
+
     fn url(&self, path: &str) -> String {
         format!("{}{}", self.base_url, path)
+    }
+
+    /// Apply the env query parameter when this client addresses one.
+    fn url_env(&self, path: &str) -> String {
+        match &self.target_env_id {
+            Some(e) => {
+                let sep = if path.contains('?') { '&' } else { '?' };
+                format!("{}{}{}target_env_id={}", self.base_url, path, sep, e)
+            }
+            None => self.url(path),
+        }
     }
 
     /// Attach the bearer header when the client carries a token (the
@@ -99,7 +134,7 @@ impl FuncClient {
     /// `POST /v1/modules` - upload a new WASM module.
     pub async fn upload(&self, req: &UploadRequest) -> Result<serde_json::Value, FuncError> {
         let resp = self
-            .with_auth(self.http.post(self.url("/v1/modules")))
+            .with_auth(self.http.post(self.url_env("/v1/modules")))
             .json(req)
             .send()
             .await
@@ -118,8 +153,10 @@ impl FuncClient {
         domain: Option<&str>,
         product_id: Option<&str>,
     ) -> Result<Vec<serde_json::Value>, FuncError> {
-        let mut url = self.url("/v1/modules");
-        let mut sep = '?';
+        let mut url = self.url_env("/v1/modules");
+        // `url_env` may already have appended `?target_env_id=...`, so the
+        // separator is derived from the URL rather than assumed.
+        let mut sep = if url.contains('?') { '&' } else { '?' };
         if let Some(d) = domain {
             url.push_str(&format!("{sep}domain={d}"));
             sep = '&';
@@ -143,7 +180,7 @@ impl FuncClient {
     /// `GET /v1/modules/{id}` - get module metadata.
     pub async fn get_module(&self, id: &str) -> Result<serde_json::Value, FuncError> {
         let resp = self
-            .with_auth(self.http.get(self.url(&format!("/v1/modules/{id}"))))
+            .with_auth(self.http.get(self.url_env(&format!("/v1/modules/{id}"))))
             .send()
             .await
             .map_err(|e| FuncError::Http(e.to_string()))?;
@@ -164,7 +201,7 @@ impl FuncClient {
         let resp = self
             .with_auth(
                 self.http
-                    .post(self.url(&format!("/v1/modules/{id}/execute"))),
+                    .post(self.url_env(&format!("/v1/modules/{id}/execute"))),
             )
             .json(req)
             .send()
@@ -183,7 +220,7 @@ impl FuncClient {
         let resp = self
             .with_auth(
                 self.http
-                    .post(self.url(&format!("/v1/modules/{id}/validate"))),
+                    .post(self.url_env(&format!("/v1/modules/{id}/validate"))),
             )
             .send()
             .await
@@ -201,7 +238,7 @@ impl FuncClient {
         let resp = self
             .with_auth(
                 self.http
-                    .post(self.url(&format!("/v1/modules/{id}/activate"))),
+                    .post(self.url_env(&format!("/v1/modules/{id}/activate"))),
             )
             .send()
             .await
@@ -215,7 +252,7 @@ impl FuncClient {
     /// `DELETE /v1/modules/{id}` - delete a module (draft or deprecated only).
     pub async fn delete(&self, id: &str) -> Result<(), FuncError> {
         let resp = self
-            .with_auth(self.http.delete(self.url(&format!("/v1/modules/{id}"))))
+            .with_auth(self.http.delete(self.url_env(&format!("/v1/modules/{id}"))))
             .send()
             .await
             .map_err(|e| FuncError::Http(e.to_string()))?;

@@ -445,9 +445,11 @@ pub async fn get(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<Uuid>,
+    Query(teq): Query<crate::admin_ui::TargetEnvQuery>,
 ) -> Result<Json<ModuleRecord>, (StatusCode, String)> {
     let a = auth::verify_cert_or_token(&state.workload_registry, &state.config, &headers).await?;
-    let module = store::get_module(&state.pool, a.env_id(), id).await?;
+    let env_id = resolve_env(&a, teq.target_env_id.as_deref())?;
+    let module = store::get_module(&state.pool, env_id, id).await?;
     Ok(Json(module))
 }
 
@@ -470,8 +472,10 @@ pub async fn get_wasm(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<Uuid>,
+    Query(teq): Query<crate::admin_ui::TargetEnvQuery>,
 ) -> Result<axum::response::Response, (StatusCode, String)> {
     let a = auth::verify_cert_or_token(&state.workload_registry, &state.config, &headers).await?;
+    let env_id = resolve_env(&a, teq.target_env_id.as_deref())?;
     crate::policy::require_policy(
         &state.policy,
         &a,
@@ -479,17 +483,17 @@ pub async fn get_wasm(
         sentin8::shield::EvalTarget::new("sentin8:func:write"),
     )
     .await?;
-    if !wasm_gate_open(&state.pool, a.env_id()).await? {
+    if !wasm_gate_open(&state.pool, env_id).await? {
         return Err(gate_closed());
     }
-    let module = store::get_module(&state.pool, a.env_id(), id).await?;
+    let module = store::get_module(&state.pool, env_id, id).await?;
     let key = module.sentin8_storage_object_key.ok_or((
         StatusCode::NOT_FOUND,
         "no Storage object key for module".to_string(),
     ))?;
     let bytes = state
         .storage
-        .get(&a.env_id().to_string(), &a.env_id().to_string(), &key)
+        .get(&env_id.to_string(), &env_id.to_string(), &key)
         .await
         .map_err(|e| (StatusCode::BAD_GATEWAY, format!("Storage error: {e}")))?;
     Ok(axum::response::Response::builder()
@@ -518,8 +522,10 @@ pub async fn delete(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<Uuid>,
+    Query(teq): Query<crate::admin_ui::TargetEnvQuery>,
 ) -> Result<StatusCode, (StatusCode, String)> {
     let a = auth::verify_cert_or_token(&state.workload_registry, &state.config, &headers).await?;
+    let env_id = resolve_env(&a, teq.target_env_id.as_deref())?;
     crate::policy::require_policy(
         &state.policy,
         &a,
@@ -527,20 +533,20 @@ pub async fn delete(
         sentin8::shield::EvalTarget::new("sentin8:func:write"),
     )
     .await?;
-    if !wasm_gate_open(&state.pool, a.env_id()).await? {
+    if !wasm_gate_open(&state.pool, env_id).await? {
         return Err(gate_closed());
     }
-    let object_key = store::delete_module(&state.pool, a.env_id(), id).await?;
+    let object_key = store::delete_module(&state.pool, env_id, id).await?;
     // Evict the compiled module from the cache so a stale binary cannot be
     // executed after deletion.
-    if let Ok(module) = store::get_module(&state.pool, a.env_id(), id).await {
+    if let Ok(module) = store::get_module(&state.pool, env_id, id).await {
         state.runtime.evict(&module.wasm_hash);
     }
     // Delete WASM binary from Storage (best-effort).
     if let Some(key) = object_key {
         if let Err(e) = state
             .storage
-            .delete(&a.env_id().to_string(), &a.env_id().to_string(), &key)
+            .delete(&env_id.to_string(), &env_id.to_string(), &key)
             .await
         {
             tracing::warn!(error = %e, module_id = %id, "failed to delete WASM binary from Storage");
@@ -548,7 +554,7 @@ pub async fn delete(
     }
     emit_best_effort_event(
         &state.pool,
-        a.env_id(),
+        env_id,
         "sentin8:func:module:deleted",
         &serde_json::json!({ "module_id": id }),
     )
@@ -587,8 +593,10 @@ pub async fn activate(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<Uuid>,
+    Query(teq): Query<crate::admin_ui::TargetEnvQuery>,
 ) -> Result<StatusCode, (StatusCode, String)> {
     let a = auth::verify_cert_or_token(&state.workload_registry, &state.config, &headers).await?;
+    let env_id = resolve_env(&a, teq.target_env_id.as_deref())?;
     crate::policy::require_policy(
         &state.policy,
         &a,
@@ -596,13 +604,13 @@ pub async fn activate(
         sentin8::shield::EvalTarget::new("sentin8:func:write"),
     )
     .await?;
-    if !wasm_gate_open(&state.pool, a.env_id()).await? {
+    if !wasm_gate_open(&state.pool, env_id).await? {
         return Err(gate_closed());
     }
-    store::activate_module(&state.pool, a.env_id(), id).await?;
+    store::activate_module(&state.pool, env_id, id).await?;
     emit_best_effort_event(
         &state.pool,
-        a.env_id(),
+        env_id,
         "sentin8:func:module:activated",
         &serde_json::json!({ "module_id": id }),
     )
@@ -655,17 +663,19 @@ pub async fn validate(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<Uuid>,
+    Query(teq): Query<crate::admin_ui::TargetEnvQuery>,
 ) -> Result<Json<ValidateResponse>, (StatusCode, String)> {
     let a = auth::verify_cert_or_token(&state.workload_registry, &state.config, &headers).await?;
-    let module = store::get_module(&state.pool, a.env_id(), id).await?;
-    if !wasm_gate_open(&state.pool, a.env_id()).await? {
+    let env_id = resolve_env(&a, teq.target_env_id.as_deref())?;
+    let module = store::get_module(&state.pool, env_id, id).await?;
+    if !wasm_gate_open(&state.pool, env_id).await? {
         return Err(gate_closed());
     }
     // Fetch the stored binary and re-run the validation pipeline.
     let result: Result<Vec<String>, String> = match &module.sentin8_storage_object_key {
         Some(key) => match state
             .storage
-            .get(&a.env_id().to_string(), &a.env_id().to_string(), key)
+            .get(&env_id.to_string(), &env_id.to_string(), key)
             .await
         {
             Ok(bytes) => state.runtime.validate(&bytes, &module.hooks, None),
@@ -712,9 +722,11 @@ pub async fn execute(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<Uuid>,
+    Query(teq): Query<crate::admin_ui::TargetEnvQuery>,
     Json(req): Json<ExecuteRequest>,
 ) -> Result<Json<ExecuteResponse>, (StatusCode, String)> {
     let a = auth::verify_cert_or_token(&state.workload_registry, &state.config, &headers).await?;
+    let env_id = resolve_env(&a, teq.target_env_id.as_deref())?;
     crate::policy::require_policy(
         &state.policy,
         &a,
@@ -722,11 +734,11 @@ pub async fn execute(
         sentin8::shield::EvalTarget::new("sentin8:func:execute"),
     )
     .await?;
-    if !wasm_gate_open(&state.pool, a.env_id()).await? {
+    if !wasm_gate_open(&state.pool, env_id).await? {
         return Err(gate_closed());
     }
-    let module = store::get_module(&state.pool, a.env_id(), id).await?;
-    execute_on_module(state, a.env_id(), module, req).await
+    let module = store::get_module(&state.pool, env_id, id).await?;
+    execute_on_module(state, env_id, module, req).await
 }
 
 /// `POST /v1/modules/product/{product_id}/execute` - execute a hook on the
@@ -750,9 +762,11 @@ pub async fn execute_product(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(product_id): Path<String>,
+    Query(teq): Query<crate::admin_ui::TargetEnvQuery>,
     Json(req): Json<ExecuteRequest>,
 ) -> Result<Json<ExecuteResponse>, (StatusCode, String)> {
     let a = auth::verify_cert_or_token(&state.workload_registry, &state.config, &headers).await?;
+    let env_id = resolve_env(&a, teq.target_env_id.as_deref())?;
     crate::policy::require_policy(
         &state.policy,
         &a,
@@ -760,11 +774,11 @@ pub async fn execute_product(
         sentin8::shield::EvalTarget::new("sentin8:func:execute"),
     )
     .await?;
-    if !wasm_gate_open(&state.pool, a.env_id()).await? {
+    if !wasm_gate_open(&state.pool, env_id).await? {
         return Err(gate_closed());
     }
-    let module = store::resolve_module(&state.pool, a.env_id(), &product_id).await?;
-    execute_on_module(state, a.env_id(), module, req).await
+    let module = store::resolve_module(&state.pool, env_id, &product_id).await?;
+    execute_on_module(state, env_id, module, req).await
 }
 
 /// Shared execution path: dedupe lookup → in-memory cache → on-demand

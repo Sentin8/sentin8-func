@@ -9,7 +9,7 @@
 //! handler body, alias path - OAPEC design §2 rule 3).
 
 use crate::handlers::AppState;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 
 /// `POST /v1/modules/{id}/delete` - SDUI alias of `DELETE /v1/modules/{id}`.
@@ -31,6 +31,7 @@ pub async fn module_delete(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<uuid::Uuid>,
+    Query(teq): Query<crate::admin_ui::TargetEnvQuery>,
 ) -> Result<StatusCode, (StatusCode, String)> {
-    crate::handlers::delete(State(state), headers, Path(id)).await
+    crate::handlers::delete(State(state), headers, Path(id), Query(teq)).await
 }
