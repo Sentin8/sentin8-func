@@ -61,6 +61,28 @@ const ADMIN_UI_PAGES: &[AdminUiPage] = &[
 
 const SQL_1_INIT: &str = include_str!("../sql/init.sql");
 
+/// v2: modules RLS policies gain the context_initialized() arm and the
+/// documented cross-env contract. Applies on top of v1 regardless of
+/// which version created the tables.
+const SQL_2_RLS_HARDENING: &str = r#"
+-- Modules RLS hardening (isolation-design; the storage resolve_env_id
+-- contract): the context_initialized() arm requires a tenant context on
+-- the connection, and the handler (tenancy.rs) authorizes the crossing
+-- BEFORE the context is stamped. The policy is defense-in-depth.
+DROP POLICY IF EXISTS func_modules_select ON func.modules;
+CREATE POLICY func_modules_select ON func.modules
+    FOR SELECT USING (sentin8_context_initialized() AND env_id = sentin8_current_env_id());
+DROP POLICY IF EXISTS func_modules_insert ON func.modules;
+CREATE POLICY func_modules_insert ON func.modules
+    FOR INSERT WITH CHECK (sentin8_context_initialized() AND env_id = sentin8_current_env_id());
+DROP POLICY IF EXISTS func_modules_update ON func.modules;
+CREATE POLICY func_modules_update ON func.modules
+    FOR UPDATE USING (sentin8_context_initialized() AND env_id = sentin8_current_env_id());
+DROP POLICY IF EXISTS func_modules_delete ON func.modules;
+CREATE POLICY func_modules_delete ON func.modules
+    FOR DELETE USING (sentin8_context_initialized() AND env_id = sentin8_current_env_id());
+"#;
+
 /// Serialize the utoipa OpenAPI spec (used for the `all` and `openapi` sections).
 
 /// Default declarative policy sets (Sentin8:Policy design /):
@@ -162,11 +184,21 @@ pub fn print(section: Option<String>) -> anyhow::Result<()> {
             service_flag: "func",
             pages: ADMIN_UI_PAGES,
         }),
-        sql_migrations: vec![SqlMigration {
-            version: 1,
-            name: "init",
-            sql: SQL_1_INIT,
-        }],
+        sql_migrations: vec![
+            SqlMigration {
+                version: 1,
+                name: "init",
+                sql: SQL_1_INIT,
+            },
+            // v2: modules RLS hardening - the context_initialized() arm (a
+            // bare pool connection sees nothing) and the handler-level
+            // cross-env authorization contract (tenancy.rs). Idempotent.
+            SqlMigration {
+                version: 2,
+                name: "modules_rls_hardening",
+                sql: SQL_2_RLS_HARDENING,
+            },
+        ],
         pg_roles: PG_ROLES,
         policies: POLICIES,
         relations: RELATIONS,

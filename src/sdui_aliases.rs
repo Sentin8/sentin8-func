@@ -31,7 +31,7 @@ pub async fn module_delete(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<uuid::Uuid>,
-    Query(teq): Query<crate::admin_ui::TargetEnvQuery>,
+    Query(teq): Query<crate::tenancy::TargetEnvQuery>,
 ) -> Result<StatusCode, (StatusCode, String)> {
     crate::handlers::delete(State(state), headers, Path(id), Query(teq)).await
 }

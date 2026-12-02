@@ -38,6 +38,8 @@ mod runtime;
 mod server;
 #[allow(dead_code)]
 mod store;
+#[allow(dead_code)]
+mod tenancy;
 
 use utoipa::OpenApi;
 

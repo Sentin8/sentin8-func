@@ -58,11 +58,17 @@ fn err_db(e: sqlx::Error) -> (axum::http::StatusCode, String) {
 /// Set the tenant context on a transaction connection. MUST be called after
 /// `pool.begin` and before any statement on that connection - the context
 /// is transaction-local (`set_config(..., true)`).
-async fn set_rls(
+///
+/// Stamps the FULL caller context (the ledger `set_tenant_context_ext`
+/// contract): env, subject, token type, scopes and the admin flags, so the
+/// RLS policies can evaluate `sentin8_context_initialized()` and the
+/// identity arms rather than seeing a bare `app.env_id` echo. The
+/// `bypass_rls` arm stays `false` always - there is no bypass lane.
+pub(crate) async fn set_rls(
     conn: &mut sqlx::PgConnection,
     env_id: Uuid,
 ) -> Result<(), (axum::http::StatusCode, String)> {
-    sqlx::query("SELECT sentin8_set_tenant_context($1)")
+    sqlx::query("SELECT sentin8_set_tenant_context($1, NULL, NULL, NULL, false, false, false, NULL, 'func')")
         .bind(env_id)
         .execute(conn)
         .await
@@ -227,9 +233,10 @@ pub async fn get_module(
         r#"SELECT id, domain, product_id, version_label, wasm_hash, wasm_size,
                   wasm_language, hooks, parameters, description, status,
                   sentin8_storage_object_key, env_id, created_at
-           FROM modules WHERE id = $1"#,
+           FROM modules WHERE id = $1 AND env_id = $2"#,
     )
     .bind(id)
+    .bind(env_id)
     .fetch_optional(&mut *tx)
     .await
     .map_err(err_db)?
@@ -250,19 +257,22 @@ pub async fn activate_module(
     sqlx::query(
         r#"UPDATE modules SET status = 'deprecated', updated_at = now()
            WHERE env_id = $1 AND status = 'active'
-             AND domain = (SELECT domain FROM modules WHERE id = $2)
-             AND product_id = (SELECT product_id FROM modules WHERE id = $2)"#,
+             AND domain = (SELECT domain FROM modules WHERE id = $2 AND env_id = $1)
+             AND product_id = (SELECT product_id FROM modules WHERE id = $2 AND env_id = $1)"#,
     )
     .bind(env_id)
     .bind(id)
     .execute(&mut *tx)
     .await
     .map_err(err_db)?;
-    let res = sqlx::query("UPDATE modules SET status = 'active', updated_at = now() WHERE id = $1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await
-        .map_err(err_db)?;
+    let res = sqlx::query(
+        "UPDATE modules SET status = 'active', updated_at = now() WHERE id = $1 AND env_id = $2",
+    )
+    .bind(id)
+    .bind(env_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(err_db)?;
     tx.commit().await.map_err(err_db)?;
     if res.rows_affected() == 0 {
         return Err((axum::http::StatusCode::NOT_FOUND, "module not found".into()));
@@ -279,11 +289,14 @@ pub async fn delete_module(
     let mut tx = pool.begin().await.map_err(err_db)?;
     set_rls(&mut tx, env_id).await?;
     // Fetch the sentin8_storage_object_key before deleting the row.
-    let row = sqlx::query("SELECT sentin8_storage_object_key FROM modules WHERE id = $1 AND status IN ('draft', 'deprecated')")
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(err_db)?;
+    let row = sqlx::query(
+        "SELECT sentin8_storage_object_key FROM modules WHERE id = $1 AND env_id = $2 AND status IN ('draft', 'deprecated')",
+    )
+    .bind(id)
+    .bind(env_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(err_db)?;
     if row.is_none() {
         return Err((
             axum::http::StatusCode::NOT_FOUND,
@@ -291,12 +304,14 @@ pub async fn delete_module(
         ));
     }
     let object_key: Option<String> = row.and_then(|r| r.get("sentin8_storage_object_key"));
-    let res =
-        sqlx::query("DELETE FROM modules WHERE id = $1 AND status IN ('draft', 'deprecated')")
-            .bind(id)
-            .execute(&mut *tx)
-            .await
-            .map_err(err_db)?;
+    let res = sqlx::query(
+        "DELETE FROM modules WHERE id = $1 AND env_id = $2 AND status IN ('draft', 'deprecated')",
+    )
+    .bind(id)
+    .bind(env_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(err_db)?;
     tx.commit().await.map_err(err_db)?;
     if res.rows_affected() == 0 {
         return Err((

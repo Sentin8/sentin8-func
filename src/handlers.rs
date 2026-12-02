@@ -32,6 +32,7 @@ use uuid::Uuid;
 use crate::auth;
 use crate::runtime::{ExecuteRequest, ExecuteResponse, WasmRuntime, KNOWN_HOOKS};
 use crate::store::{self, ModuleRecord};
+use crate::tenancy::{self, TargetEnvQuery};
 
 #[derive(Clone)]
 /// app state.
@@ -88,23 +89,18 @@ pub struct UploadRequest {
     pub description: Option<String>,
 }
 
-/// Resolve the tenant for a request. `target_env_id` (when supplied) must be
-/// a valid UUID - cross-env authorization is delegated to RLS (a caller
-/// without a role in the target env sees 0 rows / gets denied on writes by
-/// the INSERT policy). No silent fallback: a malformed target env is a 400.
-fn resolve_env(
+/// Resolve the tenant for a request and AUTHORIZE the crossing (tenancy.rs
+/// - the storage resolve_env_id contract, platform-wide): absent → the
+/// caller's own env; cross-env → platform/org/env admin scope or an
+/// enrolled func-granted m2m workload, else 403; and the env must exist in
+/// `sys.environments`, else 404 (a well-formed-but-phantom env must not
+/// become a writable tenant via RLS).
+pub(crate) async fn resolve_env(
+    pool: &sqlx::PgPool,
     a: &auth::AuthContext,
     target_env_id: Option<&str>,
 ) -> Result<Uuid, (StatusCode, String)> {
-    match target_env_id {
-        Some(s) => uuid::Uuid::parse_str(s).map_err(|e| {
-            (
-                StatusCode::BAD_REQUEST,
-                format!("invalid target_env_id: {e}"),
-            )
-        }),
-        None => Ok(a.env_id()),
-    }
+    tenancy::resolve_env(pool, a, target_env_id).await
 }
 
 /// Feature gate `func.wasm`: the WASM engine is enabled unless an explicit
@@ -121,11 +117,7 @@ pub async fn wasm_gate_open(
         .begin()
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    sqlx::query("SELECT sentin8_set_tenant_context($1)")
-        .bind(env_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    crate::store::set_rls(&mut tx, env_id).await?;
     let enabled: Option<bool> = sqlx::query_scalar(
         r#"SELECT s.enabled
              FROM sys.services s
@@ -177,10 +169,7 @@ async fn audit_event(pool: &sqlx::PgPool, env_id: Uuid, action: &str, event: ser
     let Ok(mut tx) = pool.begin().await else {
         return;
     };
-    let _ = sqlx::query("SELECT sentin8_set_tenant_context($1)")
-        .bind(env_id)
-        .execute(&mut *tx)
-        .await;
+    let _ = crate::store::set_rls(&mut tx, env_id).await;
     let _ = sqlx::query(
         "INSERT INTO audit_journal (id, env_id, action, details) VALUES ($1, $2, $3, $4)",
     )
@@ -216,7 +205,7 @@ async fn audit_event(pool: &sqlx::PgPool, env_id: Uuid, action: &str, event: ser
 pub async fn upload(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(q): Query<crate::admin_ui::TargetEnvQuery>,
+    Query(q): Query<TargetEnvQuery>,
     Json(req): Json<UploadRequest>,
 ) -> Result<Json<ModuleRecord>, (StatusCode, String)> {
     let a = auth::verify_cert_or_token(&state.workload_registry, &state.config, &headers).await?;
@@ -227,7 +216,7 @@ pub async fn upload(
         sentin8::shield::EvalTarget::new("sentin8:func:write"),
     )
     .await?;
-    let env_id = resolve_env(&a, q.target_env_id.as_deref())?;
+    let env_id = resolve_env(&state.pool, &a, q.target_env_id.as_deref()).await?;
     if !wasm_gate_open(&state.pool, env_id).await? {
         return Err(gate_closed());
     }
@@ -413,10 +402,10 @@ pub async fn list(
     State(state): State<AppState>,
     headers: HeaderMap,
     Query(q): Query<ListQuery>,
-    Query(teq): Query<crate::admin_ui::TargetEnvQuery>,
+    Query(teq): Query<TargetEnvQuery>,
 ) -> Result<Json<Vec<ModuleRecord>>, (StatusCode, String)> {
     let a = auth::verify_cert_or_token(&state.workload_registry, &state.config, &headers).await?;
-    let env_id = resolve_env(&a, teq.target_env_id.as_deref())?;
+    let env_id = resolve_env(&state.pool, &a, teq.target_env_id.as_deref()).await?;
     let modules = store::list_modules(
         &state.pool,
         env_id,
@@ -445,10 +434,10 @@ pub async fn get(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<Uuid>,
-    Query(teq): Query<crate::admin_ui::TargetEnvQuery>,
+    Query(teq): Query<TargetEnvQuery>,
 ) -> Result<Json<ModuleRecord>, (StatusCode, String)> {
     let a = auth::verify_cert_or_token(&state.workload_registry, &state.config, &headers).await?;
-    let env_id = resolve_env(&a, teq.target_env_id.as_deref())?;
+    let env_id = resolve_env(&state.pool, &a, teq.target_env_id.as_deref()).await?;
     let module = store::get_module(&state.pool, env_id, id).await?;
     Ok(Json(module))
 }
@@ -472,10 +461,10 @@ pub async fn get_wasm(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<Uuid>,
-    Query(teq): Query<crate::admin_ui::TargetEnvQuery>,
+    Query(teq): Query<TargetEnvQuery>,
 ) -> Result<axum::response::Response, (StatusCode, String)> {
     let a = auth::verify_cert_or_token(&state.workload_registry, &state.config, &headers).await?;
-    let env_id = resolve_env(&a, teq.target_env_id.as_deref())?;
+    let env_id = resolve_env(&state.pool, &a, teq.target_env_id.as_deref()).await?;
     crate::policy::require_policy(
         &state.policy,
         &a,
@@ -522,10 +511,10 @@ pub async fn delete(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<Uuid>,
-    Query(teq): Query<crate::admin_ui::TargetEnvQuery>,
+    Query(teq): Query<TargetEnvQuery>,
 ) -> Result<StatusCode, (StatusCode, String)> {
     let a = auth::verify_cert_or_token(&state.workload_registry, &state.config, &headers).await?;
-    let env_id = resolve_env(&a, teq.target_env_id.as_deref())?;
+    let env_id = resolve_env(&state.pool, &a, teq.target_env_id.as_deref()).await?;
     crate::policy::require_policy(
         &state.policy,
         &a,
@@ -593,10 +582,10 @@ pub async fn activate(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<Uuid>,
-    Query(teq): Query<crate::admin_ui::TargetEnvQuery>,
+    Query(teq): Query<TargetEnvQuery>,
 ) -> Result<StatusCode, (StatusCode, String)> {
     let a = auth::verify_cert_or_token(&state.workload_registry, &state.config, &headers).await?;
-    let env_id = resolve_env(&a, teq.target_env_id.as_deref())?;
+    let env_id = resolve_env(&state.pool, &a, teq.target_env_id.as_deref()).await?;
     crate::policy::require_policy(
         &state.policy,
         &a,
@@ -663,10 +652,10 @@ pub async fn validate(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<Uuid>,
-    Query(teq): Query<crate::admin_ui::TargetEnvQuery>,
+    Query(teq): Query<TargetEnvQuery>,
 ) -> Result<Json<ValidateResponse>, (StatusCode, String)> {
     let a = auth::verify_cert_or_token(&state.workload_registry, &state.config, &headers).await?;
-    let env_id = resolve_env(&a, teq.target_env_id.as_deref())?;
+    let env_id = resolve_env(&state.pool, &a, teq.target_env_id.as_deref()).await?;
     let module = store::get_module(&state.pool, env_id, id).await?;
     if !wasm_gate_open(&state.pool, env_id).await? {
         return Err(gate_closed());
@@ -722,11 +711,11 @@ pub async fn execute(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<Uuid>,
-    Query(teq): Query<crate::admin_ui::TargetEnvQuery>,
+    Query(teq): Query<TargetEnvQuery>,
     Json(req): Json<ExecuteRequest>,
 ) -> Result<Json<ExecuteResponse>, (StatusCode, String)> {
     let a = auth::verify_cert_or_token(&state.workload_registry, &state.config, &headers).await?;
-    let env_id = resolve_env(&a, teq.target_env_id.as_deref())?;
+    let env_id = resolve_env(&state.pool, &a, teq.target_env_id.as_deref()).await?;
     crate::policy::require_policy(
         &state.policy,
         &a,
@@ -762,11 +751,11 @@ pub async fn execute_product(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(product_id): Path<String>,
-    Query(teq): Query<crate::admin_ui::TargetEnvQuery>,
+    Query(teq): Query<TargetEnvQuery>,
     Json(req): Json<ExecuteRequest>,
 ) -> Result<Json<ExecuteResponse>, (StatusCode, String)> {
     let a = auth::verify_cert_or_token(&state.workload_registry, &state.config, &headers).await?;
-    let env_id = resolve_env(&a, teq.target_env_id.as_deref())?;
+    let env_id = resolve_env(&state.pool, &a, teq.target_env_id.as_deref()).await?;
     crate::policy::require_policy(
         &state.policy,
         &a,
@@ -870,10 +859,7 @@ async fn execute_dedupe_lookup(
     let Ok(mut tx) = pool.begin().await else {
         return Ok(None);
     };
-    let _ = sqlx::query("SELECT sentin8_set_tenant_context($1)")
-        .bind(env_id)
-        .execute(&mut *tx)
-        .await;
+    let _ = crate::store::set_rls(&mut tx, env_id).await;
     let row: Option<(serde_json::Value,)> = sqlx::query_as(
         "SELECT response FROM execute_dedupe WHERE module_id = $1 AND hook = $2 AND idempotency_key = $3",
     )
@@ -900,10 +886,7 @@ async fn execute_dedupe_store(
     let Ok(Ok(mut tx)) = pool.begin().await.map(Ok::<_, sqlx::Error>) else {
         return;
     };
-    let _ = sqlx::query("SELECT sentin8_set_tenant_context($1)")
-        .bind(env_id)
-        .execute(&mut *tx)
-        .await;
+    let _ = crate::store::set_rls(&mut tx, env_id).await;
     let _ = sqlx::query(
         "INSERT INTO execute_dedupe (module_id, hook, idempotency_key, response, env_id)
          VALUES ($1, $2, $3, $4, $5)

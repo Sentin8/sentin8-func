@@ -15,16 +15,13 @@ use axum::{
 use sentin8::sdui::page::*;
 use sentin8::sdui::response::AdminUiResponse;
 use sentin8::sdui::widget::*;
-use serde::Deserialize;
 use sqlx::Row;
 
-#[derive(Deserialize, utoipa::IntoParams, utoipa::ToSchema)]
-/// The targetenvquery type.
-pub struct TargetEnvQuery {
-    #[serde(default)]
-    /// target env identifier.
-    pub target_env_id: Option<String>,
-}
+// The tenancy query lives in `tenancy.rs` now - the domain routes and the
+// admin surface share ONE extractor and one authorization path. The
+// re-export keeps the admin handlers (and the SDUI alias wrappers) free
+// of a second, drifting definition.
+pub use crate::tenancy::TargetEnvQuery;
 
 /// Fetch admin ui.
 #[utoipa::path(
@@ -229,10 +226,7 @@ pub async fn get_admin_data(
         .begin()
         .await
         .map_err(|e| (axum::http::StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    let _ = sqlx::query("SELECT sentin8_set_tenant_context($1)")
-        .bind(env_id)
-        .execute(&mut *tx)
-        .await;
+    let _ = crate::store::set_rls(&mut tx, env_id).await;
     let rows: Vec<serde_json::Value> = match resource.as_str() {
         "modules" => sqlx::query("SELECT id::text, domain, product_id, version_label, status FROM modules WHERE env_id = $1 ORDER BY created_at DESC LIMIT 100")
             .bind(env_id)

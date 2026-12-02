@@ -50,19 +50,24 @@ CREATE INDEX IF NOT EXISTS idx_func_modules_domain_product ON func.modules (doma
 ALTER TABLE func.modules ENABLE ROW LEVEL SECURITY;
 ALTER TABLE func.modules FORCE ROW LEVEL SECURITY;
 
--- RLS policies
+-- RLS policies. The context_initialized() arm requires the connection to
+-- have a tenant context at all (a bare pool connection without one sees
+-- nothing, even if a policy predicate were somehow widened); the env arm
+-- is the tenant boundary. Cross-env authorization is enforced by the
+-- HANDLER (tenancy.rs) BEFORE the context is stamped - the policy is
+-- defense-in-depth, not the authorization itself.
 DROP POLICY IF EXISTS func_modules_select ON func.modules;
 CREATE POLICY func_modules_select ON func.modules
-    FOR SELECT USING (sentin8_current_env_id() = env_id);
+    FOR SELECT USING (sentin8_context_initialized() AND env_id = sentin8_current_env_id());
 DROP POLICY IF EXISTS func_modules_insert ON func.modules;
 CREATE POLICY func_modules_insert ON func.modules
-    FOR INSERT WITH CHECK (sentin8_current_env_id() = env_id);
+    FOR INSERT WITH CHECK (sentin8_context_initialized() AND env_id = sentin8_current_env_id());
 DROP POLICY IF EXISTS func_modules_update ON func.modules;
 CREATE POLICY func_modules_update ON func.modules
-    FOR UPDATE USING (sentin8_current_env_id() = env_id);
+    FOR UPDATE USING (sentin8_context_initialized() AND env_id = sentin8_current_env_id());
 DROP POLICY IF EXISTS func_modules_delete ON func.modules;
 CREATE POLICY func_modules_delete ON func.modules
-    FOR DELETE USING (sentin8_current_env_id() = env_id);
+    FOR DELETE USING (sentin8_context_initialized() AND env_id = sentin8_current_env_id());
 
 -- ── Grants ──
 

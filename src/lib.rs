@@ -32,6 +32,8 @@ pub mod policy;
 /// Service self-registration declarations.
 pub mod registration;
 pub mod sdui_aliases;
+/// Tenant resolution and cross-env authorization.
+pub mod tenancy;
 /// The WASM runtime (wasmtime, gas limits, host functions).
 pub mod runtime;
 /// Axum router and server.
