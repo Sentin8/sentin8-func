@@ -4775,7 +4775,7 @@ dependencies = [
 [[package]]
 name = "sentin8-storage-client"
 version = "1.0.0"
-source = "git+https://github.com/Sentin8/sentin8-storage?tag=storage-sdk-v1.0.2#7e47e419d39120ae4e805c8cfaf2366242fe0a09"
+source = "git+https://github.com/Sentin8/sentin8-storage?tag=storage-sdk-v1.0.3#e1cf2ece883c7eb648afa37637663ac6cf142fe6"
 dependencies = [
  "reqwest 0.12.28",
  "sentin8-m2m",
@@ -4790,7 +4790,7 @@ dependencies = [
 [[package]]
 name = "sentin8-storage-contracts"
 version = "1.0.0"
-source = "git+https://github.com/Sentin8/sentin8-storage?tag=storage-sdk-v1.0.2#7e47e419d39120ae4e805c8cfaf2366242fe0a09"
+source = "git+https://github.com/Sentin8/sentin8-storage?tag=storage-sdk-v1.0.3#e1cf2ece883c7eb648afa37637663ac6cf142fe6"
 dependencies = [
  "chrono",
  "serde",
@@ -4801,7 +4801,7 @@ dependencies = [
 [[package]]
 name = "sentin8-storage-sdk"
 version = "1.0.0"
-source = "git+https://github.com/Sentin8/sentin8-storage?tag=storage-sdk-v1.0.2#7e47e419d39120ae4e805c8cfaf2366242fe0a09"
+source = "git+https://github.com/Sentin8/sentin8-storage?tag=storage-sdk-v1.0.3#e1cf2ece883c7eb648afa37637663ac6cf142fe6"
 dependencies = [
  "sentin8-storage-client",
  "sentin8-storage-contracts",
