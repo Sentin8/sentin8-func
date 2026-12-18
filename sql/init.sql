@@ -5,14 +5,14 @@
 
 -- Sentin8:Func - WASM module registry.
 -- Sentin8:Func is the generic, standalone WASM execution service. Any service
--- (Bank8:Ledger, Bank8:Payments, Sentin8:App, Bank8:FDX, …) uses it through the generic `func.modules`
+-- (a ledger service, a payments service, Sentin8:App, …) uses it through the generic `func.modules`
 -- table - Sentin8:Func owns no service-specific tables.
 --
 -- This file contains:
 --   * func.modules
--- The Bank8:Ledger-owned bank8_ledger_product_versions (WASM binary metadata for Bank8:Ledger
--- product versions) and bank8_ledger_account_flags (set_flag directive) live in
--- the Bank8:Ledger SQL - they are Bank8:Ledger concepts, not Sentin8:Func concepts.
+-- The ledger service's own `example_ledger_product_versions` (WASM binary metadata for its
+-- product versions) and `example_ledger_account_flags` (set_flag directive) live in
+-- that service's SQL - they are its concepts, not Sentin8:Func concepts.
 
 -- Sentin8:Func standalone module registry - WASM module metadata.
 -- WASM binaries themselves are stored in Sentin8:Storage (object storage); this table
