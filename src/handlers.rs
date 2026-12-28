@@ -830,7 +830,7 @@ async fn execute_on_module(
     Ok(Json(resp))
 }
 
-/// FUNC-5 (func DESIGN §6): emit the execution's `duration_ms` and
+/// (func DESIGN §6): emit the execution's `duration_ms` and
 /// `fuel_used` as Stat metrics (family `func`, event `func.execute`) -
 /// the same values the response carries, so dashboards can chart WASM
 /// execution cost. Fire-and-forget; the emitter is initialized by the

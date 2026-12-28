@@ -824,7 +824,7 @@ mod db {
         cleanup(&env).await;
     }
 
-    /// FUNC-FG-1 - the feature gate reads `services` for `func` at the
+    /// - the feature gate reads `services` for `func` at the
     /// caller's env: no row → enabled (platform default); an explicit
     /// disabled row → the engine reports closed.
     #[tokio::test]
