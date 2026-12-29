@@ -486,6 +486,18 @@ graph LR
 - Pool cap 3; Storage access rides a DCR-registered M2M client
   (static-token fallback at boot on DCR failure).
 
+## 7a. Egress guard on the proxy-back target
+
+The proxy-back target is caller-supplied: `callback_config.base_url` (and
+inline path) or an explicit `HostFunctionTarget::Explicit { url }` names
+where a host function calls. The runtime validates the resolved URL with
+`outbound_fetch::validate_target` before the request and builds the
+proxy-back client through `apply_egress_guard` (https only, no redirects,
+interior addresses refused) - hardening §3.23.7. A forbidden target fails
+the host function call (the error is visible to the module), never the
+store. A bare `HostFunctionTarget::Path` target still resolves against the
+caller's `base_url`, so the same validation covers both shapes.
+
 ## 8. Invariants, Insecure-Defaults Rejected, Unsafe Rationale
 
 1. **Sandbox hard caps**: fuel, memory limiter, epoch + wall timeout, and

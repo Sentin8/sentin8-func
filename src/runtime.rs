@@ -337,10 +337,23 @@ impl WasmRuntime {
         cfg.async_support(true);
         let engine = Engine::new(&cfg)?;
         start_epoch_ticker(engine.clone(), timeout_ms);
-        let http = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_millis(2000))
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new());
+        // Proxy-back targets are caller-supplied (`callback_config`):
+        // validate and route through the egress guard (https only, no
+        // redirects, interior addresses refused) - hardening §3.23.7.
+        let http = match sentin8::middleware::outbound_fetch::apply_egress_guard(
+            reqwest::Client::builder().timeout(std::time::Duration::from_millis(2000)),
+        )
+        .and_then(|b| {
+            b.build()
+                .map_err(|e| sentin8::middleware::outbound_fetch::EgressError::Transport(e.to_string()))
+        }) {
+            Ok(client) => client,
+            Err(e) => {
+                tracing::warn!(error = %e, "func: egress-guarded proxy-back client build failed; using guarded fallback");
+                sentin8::middleware::outbound_fetch::guarded_client()
+                    .unwrap_or_else(|_| reqwest::Client::new())
+            }
+        };
         Ok(Self {
             engine,
             max_fuel,
@@ -959,6 +972,15 @@ fn register_dynamic_imports(
                         let (url, method) = target
                             .resolve(&base_url, &internal_path, &args)
                             .map_err(|e| anyhow::anyhow!("{e}"))?;
+                        // Egress guard (hardening §3.23.7): the target is
+                        // caller-supplied, so validate it before the
+                        // connector runs (a literal interior address would
+                        // bypass the resolver).
+                        if let Err(e) =
+                            sentin8::middleware::outbound_fetch::validate_target(&url)
+                        {
+                            anyhow::bail!("proxy-back {fn_name} refused by the egress guard: {e}");
+                        }
                         let req = match method.as_str() {
                             "POST" => http.post(&url).json(&args.first().cloned().unwrap_or(serde_json::Value::Null)),
                             "PUT" => http.put(&url).json(&args.first().cloned().unwrap_or(serde_json::Value::Null)),
