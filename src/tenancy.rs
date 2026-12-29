@@ -106,18 +106,22 @@ pub async fn resolve_env(
         None => own,
         Some(e) if e == own => own,
         Some(e) => {
-            // Cross-env: admin scope or an enrolled func-granted workload.
-            let authorized = a.claims.is_platform_admin()
-                || a.claims.is_org_admin()
-                || a.claims.is_env_admin()
-                || holds_func_grant(a);
-            if !authorized {
-                return Err((
-                    StatusCode::FORBIDDEN,
-                    "caller has no role in the target environment".into(),
-                ));
+            // Cross-env authority (hardening §3.23.4): an enrolled
+            // certificate workload (the func-granted m2m lane) or the
+            // shared rule (own env / platform admin / delegated token
+            // minted for the target). A plain user token from another env
+            // is refused - scopes are global strings, not env-bound.
+            if holds_func_grant(a) {
+                e
+            } else {
+                a.authorize_target_env(e).map_err(|_| {
+                    (
+                        StatusCode::FORBIDDEN,
+                        "caller has no role in the target environment".into(),
+                    )
+                })?;
+                e
             }
-            e
         }
     };
     // The env must exist and be active. Checked for EVERY request (own env
